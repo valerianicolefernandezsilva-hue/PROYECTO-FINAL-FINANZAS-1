@@ -19,6 +19,7 @@ interface RiskReturnModuleProps {
   assetsDb?: AssetData[];
   benchmarkDb?: BenchmarkData;
   dates?: string[];
+  periodsPerYear?: number;
 }
 
 export default function RiskReturnModule({ 
@@ -26,7 +27,8 @@ export default function RiskReturnModule({
   rfAnnual, 
   assetsDb = ASSETS_DATABASE, 
   benchmarkDb = BENCHMARK_DATABASE, 
-  dates = DATES 
+  dates = DATES,
+  periodsPerYear = 12
 }: RiskReturnModuleProps) {
   const dbAssets = assetsDb;
   const dbBenchmark = benchmarkDb;
@@ -135,9 +137,9 @@ export default function RiskReturnModule({
       bRets.push((bPrice[i] - bPrice[i - 1]) / bPrice[i - 1]);
     }
     const bAvg = bRets.reduce((s, v) => s + v, 0) / Math.max(1, bRets.length);
-    const bAvgAnn = bAvg * 12;
+    const bAvgAnn = bAvg * periodsPerYear;
     const bVar = bRets.reduce((s, v) => s + Math.pow(v - bAvg, 2), 0) / Math.max(1, bRets.length - 1);
-    const bVolAnn = Math.sqrt(bVar * 12);
+    const bVolAnn = Math.sqrt(bVar * periodsPerYear);
 
     points.push({
       ticker: "S&P 500 (BMK)",
@@ -214,7 +216,7 @@ export default function RiskReturnModule({
         <div className="lg:col-span-1 bg-white rounded-xl shadow-xs border border-gray-100 p-5 flex flex-col h-[650px]">
           <h3 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-3">Activos Seleccionables (30)</h3>
           
-          <div className="relative mb-3">
+          <div className="relative mb-2">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-400" />
             <input 
               type="text" 
@@ -223,6 +225,21 @@ export default function RiskReturnModule({
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full bg-slate-50 border border-gray-200 rounded-lg pl-9 pr-4 py-2 text-xs focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
             />
+          </div>
+
+          <div className="flex gap-2 mb-3">
+            <button 
+              onClick={() => setSelectedTickers(dbAssets.map(a => a.ticker))} 
+              className="flex-1 text-[10px] bg-slate-100 text-slate-700 font-semibold p-1.5 rounded-md hover:bg-slate-200 transition-all text-center"
+            >
+              Seleccionar todo
+            </button>
+            <button 
+              onClick={() => setSelectedTickers([dbAssets[0].ticker])} 
+              className="flex-1 text-[10px] bg-slate-100 text-slate-700 font-semibold p-1.5 rounded-md hover:bg-slate-200 transition-all text-center"
+            >
+              Limpiar
+            </button>
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin">

@@ -1,3 +1,5 @@
+import { jStat } from 'jstat';
+
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -126,12 +128,21 @@ export function calculateExpectedShortfall95(returns: number[], var95: number): 
  * Estima los parámetros de regresión lineal OLS (Mínimos Cuadrados Ordinarios): Y = Alpha + Beta * X + Error
  * En finanzas: Retornos Activo = Alpha_reg + Beta * Retornos Mercado + Error
  */
-export function estimateOLS(assetReturns: number[], marketReturns: number[]): {
+export function estimateOLS(assetReturns: number[], marketReturns: number[], periodsPerYear: number = 12): {
   beta: number;
   alphaMonthly: number;
   alphaAnnualized: number;
   rSquared: number;
+  tStatBeta: number;
+  pValBeta: number;
+  tStatAlpha: number;
+  pValAlpha: number;
 } {
+  const n = assetReturns.length;
+  if (n < 3) {
+    return { beta: 1, alphaMonthly: 0, alphaAnnualized: 0, rSquared: 0, tStatBeta: 0, pValBeta: 1, tStatAlpha: 0, pValAlpha: 1 };
+  }
+
   const cov = covariance(assetReturns, marketReturns);
   const marketVar = covariance(marketReturns, marketReturns);
   
@@ -140,10 +151,35 @@ export function estimateOLS(assetReturns: number[], marketReturns: number[]): {
   const avgAsset = mean(assetReturns);
   const avgMarket = mean(marketReturns);
   
-  // Alpha mensual
+  // Alpha periódico
   const alphaMonthly = avgAsset - beta * avgMarket;
-  // Alpha anualizado: (1 + alpha_mensual)^12 - 1  ó  alpha_mensual * 12
-  const alphaAnnualized = alphaMonthly * 12;
+  // Alpha anualizado
+  const alphaAnnualized = alphaMonthly * periodsPerYear;
+
+  // Residuals & Standard Errors
+  let sse = 0; // Sum of Squared Errors
+  let ssx = 0; // Sum of Squares of X (Market)
+  for (let i = 0; i < n; i++) {
+    const predictedReturn = alphaMonthly + beta * marketReturns[i];
+    const residual = assetReturns[i] - predictedReturn;
+    sse += Math.pow(residual, 2);
+    ssx += Math.pow(marketReturns[i] - avgMarket, 2);
+  }
+
+  const df = n - 2;
+  const mse = sse / df; // Mean Squared Error
+  const se_y_given_x = Math.sqrt(mse); // Standard Error of Regression
+
+  const seBeta = ssx === 0 ? 0 : se_y_given_x / Math.sqrt(ssx);
+  const seAlpha = ssx === 0 ? 0 : se_y_given_x * Math.sqrt((1 / n) + (Math.pow(avgMarket, 2) / ssx));
+
+  // t-statistics (H0: beta = 0, H0: alphaMonthly = 0)
+  const tStatBeta = seBeta === 0 ? 0 : beta / seBeta;
+  const tStatAlpha = seAlpha === 0 ? 0 : alphaMonthly / seAlpha;
+
+  // p-values using jStat (two-tailed test)
+  const pValBeta = seBeta === 0 ? 1 : 2 * (1 - jStat.studentt.cdf(Math.abs(tStatBeta), df));
+  const pValAlpha = seAlpha === 0 ? 1 : 2 * (1 - jStat.studentt.cdf(Math.abs(tStatAlpha), df));
 
   // R^2 es el cuadrado del coeficiente de correlación
   const corr = correlation(assetReturns, marketReturns);
@@ -153,7 +189,11 @@ export function estimateOLS(assetReturns: number[], marketReturns: number[]): {
     beta,
     alphaMonthly,
     alphaAnnualized,
-    rSquared
+    rSquared,
+    tStatBeta,
+    pValBeta,
+    tStatAlpha,
+    pValAlpha
   };
 }
 
@@ -165,15 +205,17 @@ export class MarkowitzOptimizer {
   expectedReturns: number[]; // Rendimiento esperado anualizado de los activos seleccionados
   returnsMatrix: number[][]; // [índice activo][índice retorno mensual]
   covMatrix: number[][];     // Matriz de covarianza de retornos mensuales
+  periodsPerYear: number;
 
-  constructor(tickers: string[], returnsMatrix: number[][]) {
+  constructor(tickers: string[], returnsMatrix: number[][], periodsPerYear: number = 12) {
     this.tickers = tickers;
     this.returnsMatrix = returnsMatrix;
+    this.periodsPerYear = periodsPerYear;
     
-    // Anualizar los rendimientos esperados (promedio mensual * 12)
-    this.expectedReturns = returnsMatrix.map(retSeries => mean(retSeries) * 12);
+    // Anualizar los rendimientos esperados (promedio * periodsPerYear)
+    this.expectedReturns = returnsMatrix.map(retSeries => mean(retSeries) * periodsPerYear);
     
-    // Calcular matriz de covarianza (mensual)
+    // Calcular matriz de covarianza
     const size = tickers.length;
     this.covMatrix = Array(size).fill(0).map(() => Array(size).fill(0));
     
@@ -196,16 +238,16 @@ export class MarkowitzOptimizer {
       pReturn += weights[i] * this.expectedReturns[i];
     }
     
-    // Varianza del portafolio mensual: w^T * Cov * w
-    let pVarMonthly = 0;
+    // Varianza del portafolio: w^T * Cov * w
+    let pVar = 0;
     for (let i = 0; i < size; i++) {
       for (let j = 0; j < size; j++) {
-        pVarMonthly += weights[i] * weights[j] * this.covMatrix[i][j];
+        pVar += weights[i] * weights[j] * this.covMatrix[i][j];
       }
     }
     
-    // Volatilidad anualizada: sd_monthly * sqrt(12) => sd_annualized = sqrt(pVarMonthly * 12)
-    const pRisk = Math.sqrt(pVarMonthly * 12);
+    // Volatilidad anualizada: sd * sqrt(periodsPerYear) => sd_annualized = sqrt(pVar * periodsPerYear)
+    const pRisk = Math.sqrt(pVar * this.periodsPerYear);
     const sharpe = pRisk === 0 ? 0 : (pReturn - rfAnnual) / pRisk;
 
     return {

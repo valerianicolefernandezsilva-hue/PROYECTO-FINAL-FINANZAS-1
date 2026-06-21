@@ -16,12 +16,14 @@ interface PortfolioOptimizationModuleProps {
   rfAnnual: number;
   assetsDb?: AssetData[];
   dates?: string[];
+  periodsPerYear?: number;
 }
 
 export default function PortfolioOptimizationModule({ 
   rfAnnual, 
   assetsDb = ASSETS_DATABASE,
-  dates = DATES
+  dates = DATES,
+  periodsPerYear = 12
 }: PortfolioOptimizationModuleProps) {
   const dbAssets = assetsDb;
 
@@ -29,8 +31,28 @@ export default function PortfolioOptimizationModule({
   const [activeTickers, setActiveTickers] = useState<string[]>([]);
   const [optimizerSearch, setOptimizerSearch] = useState('');
   const [simSize, setSimSize] = useState<number>(4500);
-  const [activeTab, setActiveTab] = useState<'mvp' | 'tangent'>('tangent');
+  const [activeTab, setActiveTab] = useState<'mvp' | 'tangent' | 'custom'>('tangent');
   const [isComputing, setIsComputing] = useState(false);
+
+  const [customWeights, setCustomWeights] = useState<{ [ticker: string]: number }>({});
+  
+  // Initialize custom weights when tickers change
+  useEffect(() => {
+    if (activeTickers.length > 0) {
+      const eqWeight = Number((100 / activeTickers.length).toFixed(1));
+      const initW: { [t: string]: number } = {};
+      let sum = 0;
+      activeTickers.forEach((t, i) => {
+        if (i === activeTickers.length - 1) {
+          initW[t] = Number((100 - sum).toFixed(1));
+        } else {
+          initW[t] = eqWeight;
+          sum += eqWeight;
+        }
+      });
+      setCustomWeights(initW);
+    }
+  }, [activeTickers]);
 
   // Sincronizar tickers seleccionados por defecto cuando cambia la base de datos
   useEffect(() => {
@@ -53,7 +75,7 @@ export default function PortfolioOptimizationModule({
       }
     });
 
-    const optimizer = new MarkowitzOptimizer(activeTickers, returnsMatrix);
+    const optimizer = new MarkowitzOptimizer(activeTickers, returnsMatrix, periodsPerYear);
     const result = optimizer.runMonteCarlo(simSize, rfAnnual);
 
     // Calcular Matriz de Correlación
@@ -137,7 +159,16 @@ export default function PortfolioOptimizationModule({
       cmlPoints,
       efPoints: smoothedEf
     };
-  }, [activeTickers, simSize, rfAnnual]);
+  }, [activeTickers, simSize, rfAnnual, periodsPerYear]);
+
+  const customPortfolioMetrics = useMemo(() => {
+    if (!optimizationResults || activeTickers.length === 0) return null;
+    const weightsArr = activeTickers.map(t => (customWeights[t] || 0) / 100);
+    const sumW = weightsArr.reduce((a, b) => a + b, 0);
+    const normWeights = sumW > 0 ? weightsArr.map(w => w / sumW) : weightsArr;
+
+    return optimizationResults.optimizer.evaluatePortfolio(normWeights, rfAnnual);
+  }, [optimizationResults, activeTickers, customWeights, rfAnnual]);
 
   const toggleTicker = (ticker: string) => {
     if (activeTickers.includes(ticker)) {
@@ -145,16 +176,18 @@ export default function PortfolioOptimizationModule({
         setActiveTickers(activeTickers.filter(t => t !== ticker));
       }
     } else {
-      if (activeTickers.length < 15) { // Límite razonable para matriz de correlación visual
-        setActiveTickers([...activeTickers, ticker]);
-      }
+      setActiveTickers([...activeTickers, ticker]);
     }
   };
 
   const selectAllAssetClass = (type: string) => {
     const classTickers = dbAssets.filter(a => a.type === type).map(a => a.ticker);
-    const added = Array.from(new Set([...activeTickers, ...classTickers])).slice(0, 15);
+    const added = Array.from(new Set([...activeTickers, ...classTickers]));
     setActiveTickers(added);
+  };
+
+  const selectAll = () => {
+    setActiveTickers(dbAssets.map(a => a.ticker));
   };
 
   const deselectAll = () => {
@@ -197,7 +230,7 @@ export default function PortfolioOptimizationModule({
         varMonthly += Math.pow(r - m, 2);
       });
       varMonthly /= (monthlyRets.length - 1);
-      const risk = Math.sqrt(varMonthly * 12);
+      const risk = Math.sqrt(varMonthly * periodsPerYear);
 
       return {
         ticker,
@@ -213,6 +246,16 @@ export default function PortfolioOptimizationModule({
   // Pesos para el portafolio activo seleccionado
   const currentPortfolioWeights = useMemo(() => {
     if (!optimizationResults) return [];
+
+    if (activeTab === 'custom') {
+      return activeTickers.map((ticker, idx) => ({
+        ticker,
+        name: dbAssets.find(a => a.ticker === ticker)?.name || ticker,
+        weight: Number(customWeights[ticker] || 0),
+        color: getChartBarColor(idx)
+      })).sort((a,b) => b.weight - a.weight);
+    }
+
     const p = activeTab === 'mvp' 
       ? optimizationResults.mcResult.minVarPortfolio 
       : optimizationResults.mcResult.maxSharpePortfolio;
@@ -223,7 +266,7 @@ export default function PortfolioOptimizationModule({
       weight: Number((p.weights[idx] * 100).toFixed(2)),
       color: getChartBarColor(idx)
     })).sort((a,b) => b.weight - a.weight);
-  }, [optimizationResults, activeTab, activeTickers, dbAssets]);
+  }, [optimizationResults, activeTab, activeTickers, dbAssets, customWeights]);
 
   // Generador de color para pesos
   function getChartBarColor(index: number) {
@@ -276,22 +319,27 @@ export default function PortfolioOptimizationModule({
         <div className="xl:col-span-1 bg-white rounded-xl shadow-xs border border-gray-100 p-5 flex flex-col h-[700px] justify-between">
           <div>
             <h3 className="text-xs font-bold text-gray-900 uppercase tracking-widest mb-3 flex items-center gap-1">
-              <Sliders className="h-4 w-4 text-indigo-600" /> Conf. de Activos (Mín. 2 - Máx 15)
+              <Sliders className="h-4 w-4 text-indigo-600" /> Configuración de Activos
             </h3>
             
             {/* Accesos rápidos de clases */}
-            <div className="grid grid-cols-2 gap-1.5 mb-3.5">
-              <button onClick={() => selectAllAssetClass('Acción')} className="text-[10px] bg-indigo-50 text-indigo-700 font-semibold p-1.5 rounded-md hover:bg-indigo-100 transition-all text-center">
+            <div className="flex flex-wrap gap-1.5 mb-3.5">
+              <button onClick={() => selectAllAssetClass('Acción')} className="flex-1 text-[10px] bg-indigo-50 text-indigo-700 font-semibold p-1.5 rounded-md hover:bg-indigo-100 transition-all text-center">
                 + Acciones
               </button>
-              <button onClick={() => selectAllAssetClass('Bono')} className="text-[10px] bg-amber-50 text-amber-700 font-semibold p-1.5 rounded-md hover:bg-amber-100 transition-all text-center">
+              <button onClick={() => selectAllAssetClass('Bono')} className="flex-1 text-[10px] bg-amber-50 text-amber-700 font-semibold p-1.5 rounded-md hover:bg-amber-100 transition-all text-center">
                 + Bonos R.F.
               </button>
-              <button onClick={() => selectAllAssetClass('ETF')} className="text-[10px] bg-emerald-50 text-emerald-700 font-semibold p-1.5 rounded-md hover:bg-emerald-100 transition-all text-center">
+              <button onClick={() => selectAllAssetClass('ETF')} className="flex-1 text-[10px] bg-emerald-50 text-emerald-700 font-semibold p-1.5 rounded-md hover:bg-emerald-100 transition-all text-center">
                 + ETFs
               </button>
-              <button onClick={deselectAll} className="text-[10px] bg-slate-100 text-slate-700 font-semibold p-1.5 rounded-md hover:bg-slate-200 transition-all text-center">
-                Limpiar todo
+            </div>
+            <div className="flex gap-1.5 mb-3.5">
+              <button onClick={selectAll} className="flex-1 text-[10px] bg-slate-100 text-slate-700 font-semibold p-1.5 rounded-md hover:bg-slate-200 transition-all text-center">
+                Seleccionar todo
+              </button>
+              <button onClick={deselectAll} className="flex-1 text-[10px] bg-slate-100 text-slate-700 font-semibold p-1.5 rounded-md hover:bg-slate-200 transition-all text-center">
+                Limpiar
               </button>
             </div>
 
@@ -324,9 +372,19 @@ export default function PortfolioOptimizationModule({
                     ) : (
                       <Square className="h-4 w-4 text-gray-300 shrink-0" />
                     )}
-                    <div className="truncate text-left leading-tight">
-                      <span className="font-mono font-semibold block">{asset.ticker}</span>
-                      <span className="text-[9px] text-gray-400 truncate block">{asset.name}</span>
+                    <div className="truncate text-left leading-tight w-full flex justify-between items-center pr-2">
+                      <div>
+                        <span className="font-mono font-semibold block">{asset.ticker}</span>
+                        <span className="text-[9px] text-gray-400 truncate block max-w-[120px]">{asset.name}</span>
+                      </div>
+                      <span className={`text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full ${
+                        asset.type === 'Acción' ? 'bg-indigo-100 text-indigo-700' :
+                        asset.type === 'Bono' ? 'bg-amber-100 text-amber-700' :
+                        asset.type === 'ETF' ? 'bg-emerald-100 text-emerald-700' :
+                        'bg-slate-100 text-slate-700'
+                      }`}>
+                        {asset.type}
+                      </span>
                     </div>
                   </button>
                 );
@@ -352,10 +410,7 @@ export default function PortfolioOptimizationModule({
             </div>
 
             <div className="text-[11px] text-gray-500">
-              Activos Activos: <strong className="text-gray-800">{activeTickers.length} / 15</strong>
-              <p className="text-[9px] text-gray-400 mt-1">
-                *Seleccionar entre 2 y 15 activos para un comportamiento óptimo del visor de correlación.
-              </p>
+              Activos Activos: <strong className="text-gray-800">{activeTickers.length}</strong>
             </div>
           </div>
         </div>
@@ -482,6 +537,15 @@ export default function PortfolioOptimizationModule({
                       type: 'tangent'
                     }]} fill="#e11d48" r={9} stroke="#fff" strokeWidth={2} />
 
+                    {/* 6. Portafolio Personalizado (Punto Morado Grande) */}
+                    {customPortfolioMetrics && (
+                      <Scatter name="Portafolio Personalizado" data={[{
+                        risk: Number((customPortfolioMetrics.risk * 100).toFixed(2)),
+                        return: Number((customPortfolioMetrics.return * 100).toFixed(2)),
+                        type: 'custom'
+                      }]} fill="#8b5cf6" r={9} stroke="#fff" strokeWidth={2} />
+                    )}
+
                   </ScatterChart>
                 </ResponsiveContainer>
                 
@@ -599,7 +663,7 @@ export default function PortfolioOptimizationModule({
                       : 'text-gray-500 hover:text-indigo-900'
                   }`}
                 >
-                  Portafolio Tangente (Max Sharpe)
+                  Portafolio Tangente
                 </button>
                 <button
                   onClick={() => setActiveTab('mvp')}
@@ -609,7 +673,17 @@ export default function PortfolioOptimizationModule({
                       : 'text-gray-500 hover:text-indigo-900'
                   }`}
                 >
-                  Mínima Varianza (MVP)
+                  Mínima Varianza
+                </button>
+                <button
+                  onClick={() => setActiveTab('custom')}
+                  className={`px-3 py-1.5 rounded-md transition-all ${
+                    activeTab === 'custom' 
+                      ? 'bg-white text-indigo-950 shadow-xs' 
+                      : 'text-gray-500 hover:text-indigo-900'
+                  }`}
+                >
+                  Personalizado
                 </button>
               </div>
             </div>
@@ -621,7 +695,7 @@ export default function PortfolioOptimizationModule({
                 <div className="border border-gray-100 rounded-lg overflow-hidden">
                   <div className="bg-slate-50 p-2.5 border-b border-gray-200 flex justify-between text-[11px] font-bold text-slate-800">
                     <span>Activo</span>
-                    <span>Asignación Óptima (%)</span>
+                    <span>Asignación (%)</span>
                   </div>
                   <div className="divide-y divide-gray-100 max-h-[220px] overflow-y-auto scrollbar-thin">
                     {currentPortfolioWeights.map((w, index) => (
@@ -631,13 +705,27 @@ export default function PortfolioOptimizationModule({
                           <span className="font-mono font-bold text-slate-900">{w.ticker}</span>
                           <span className="text-[10px] text-gray-400 truncate max-w-[90px]">{w.name}</span>
                         </div>
-                        <span className="font-mono font-semibold text-slate-950">{w.weight}%</span>
+                        {activeTab === 'custom' ? (
+                          <input 
+                            type="number"
+                            min="0"
+                            max="100"
+                            value={customWeights[w.ticker] ?? 0}
+                            onChange={(e) => {
+                              const val = Math.max(0, Math.min(100, Number(e.target.value)));
+                              setCustomWeights(prev => ({ ...prev, [w.ticker]: val }));
+                            }}
+                            className="w-16 p-1 text-right font-mono text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400 bg-white"
+                          />
+                        ) : (
+                          <span className="font-mono font-semibold text-slate-950">{w.weight}%</span>
+                        )}
                       </div>
                     ))}
                     {/* Fila totalizadora */}
                     <div className="p-2.5 bg-slate-50/50 flex justify-between items-center text-xs font-bold border-t border-gray-100 text-slate-800">
                       <span>Total Asignado</span>
-                      <span className="font-mono">
+                      <span className={`font-mono ${activeTab === 'custom' && Math.abs(currentPortfolioWeights.reduce((sum, item) => sum + item.weight, 0) - 100) > 0.1 ? 'text-red-500' : ''}`}>
                         {currentPortfolioWeights.reduce((sum, item) => sum + item.weight, 0).toFixed(1)}%
                       </span>
                     </div>
@@ -647,10 +735,10 @@ export default function PortfolioOptimizationModule({
                 {/* Gráfico de Barras Horizontal */}
                 <div className="h-[240px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={currentPortfolioWeights} layout="vertical" margin={{ top: 5, right: 10, left: -20, bottom: 5 }}>
+                    <BarChart data={currentPortfolioWeights} layout="vertical" margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
                       <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
                       <XAxis type="number" unit="%" tick={{ fontSize: 10 }} stroke="#cbd5e1" />
-                      <YAxis dataKey="ticker" type="category" tick={{ fontSize: 10, fontFamily: 'monospace' }} stroke="#cbd5e1" width={40} />
+                      <YAxis dataKey="ticker" type="category" tick={{ fontSize: 10, fontFamily: 'monospace' }} stroke="#cbd5e1" width={55} />
                       <Tooltip 
                         contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '12px' }}
                       />
@@ -669,7 +757,7 @@ export default function PortfolioOptimizationModule({
 
           {optimizationResults ? (
             <div className="mt-4 p-3 bg-indigo-50 border border-indigo-100 rounded-lg text-[11px] text-indigo-900">
-               📈 <strong>Indicador Clave de Diversificación:</strong> El Portafolio <strong>{activeTab === 'tangent' ? 'Tangente (Máximo Sharpe)' : 'de Mínima Varianza (MVP)'}</strong> ofrece actualmente una rentabilidad esperada anual de <strong className="text-indigo-950">{(activeTab === 'tangent' ? optimizationResults.mcResult.maxSharpePortfolio.return * 100 : optimizationResults.mcResult.minVarPortfolio.return * 100).toFixed(2)}%</strong> y un riesgo (volatilidad) de <strong className="text-indigo-950">{(activeTab === 'tangent' ? optimizationResults.mcResult.maxSharpePortfolio.risk * 100 : optimizationResults.mcResult.minVarPortfolio.risk * 100).toFixed(2)}%</strong>, resultando en un Sharpe Ratio de <strong className="text-indigo-950">{(activeTab === 'tangent' ? optimizationResults.mcResult.maxSharpePortfolio.sharpe : optimizationResults.mcResult.minVarPortfolio.sharpe).toFixed(3)}</strong>.
+               📈 <strong>Indicador Clave de Diversificación:</strong> El Portafolio <strong>{activeTab === 'tangent' ? 'Tangente (Máximo Sharpe)' : activeTab === 'mvp' ? 'de Mínima Varianza (MVP)' : 'Personalizado'}</strong> ofrece actualmente una rentabilidad esperada anual de <strong className="text-indigo-950">{(activeTab === 'tangent' ? optimizationResults.mcResult.maxSharpePortfolio.return * 100 : activeTab === 'mvp' ? optimizationResults.mcResult.minVarPortfolio.return * 100 : (customPortfolioMetrics?.return || 0) * 100).toFixed(2)}%</strong> y un riesgo (volatilidad) de <strong className="text-indigo-950">{(activeTab === 'tangent' ? optimizationResults.mcResult.maxSharpePortfolio.risk * 100 : activeTab === 'mvp' ? optimizationResults.mcResult.minVarPortfolio.risk * 100 : (customPortfolioMetrics?.risk || 0) * 100).toFixed(2)}%</strong>, resultando en un Sharpe Ratio de <strong className="text-indigo-950">{(activeTab === 'tangent' ? optimizationResults.mcResult.maxSharpePortfolio.sharpe : activeTab === 'mvp' ? optimizationResults.mcResult.minVarPortfolio.sharpe : (customPortfolioMetrics?.sharpe || 0)).toFixed(3)}</strong>.
             </div>
           ) : null}
 

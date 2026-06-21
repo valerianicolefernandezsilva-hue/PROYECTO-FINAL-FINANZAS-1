@@ -22,9 +22,24 @@ export default function App() {
   // Pestaña activa
   const [activeTab, setActiveTab] = useState<'risk-return' | 'optimizer' | 'capm' | 'ai-audit' | 'readme'>('risk-return');
 
-  // Control Maestro Global de Tasa Libre de Riesgo (Risk-free Rate)
+  // Control Maestro Global de Tasa Libre de Riesgo (Risk-free Rate) y Frecuencia
   const [rfAnnual, setRfAnnual] = useState<number>(0.04); // Default 4%
   const [isFetchingRf, setIsFetchingRf] = useState<boolean>(false);
+  const [dataFrequency, setDataFrequency] = useState<string>('monthly');
+
+  const periodsPerYear = useMemo(() => {
+    switch (dataFrequency) {
+      case 'daily': return 252;
+      case 'weekly': return 52;
+      case 'monthly': return 12;
+      case 'bimonthly': return 6;
+      case 'quarterly': return 4;
+      case '4monthly': return 3;
+      case 'semiannual': return 2;
+      case 'annual': return 1;
+      default: return 12;
+    }
+  }, [dataFrequency]);
 
   const fetchRfRate = async () => {
     try {
@@ -54,8 +69,8 @@ export default function App() {
 
   // Computar métricas unificadas dinámicamente según la tasa Rf y la base de datos activa
   const metrics = useMemo(() => {
-    return computeAllMetrics(rfAnnual, customAssets, customBenchmark);
-  }, [rfAnnual, customAssets, customBenchmark]);
+    return computeAllMetrics(rfAnnual, periodsPerYear, customAssets, customBenchmark);
+  }, [rfAnnual, periodsPerYear, customAssets, customBenchmark]);
 
   // Funciones callback para importación masiva y restauración
   const handleImport = (newDates: string[], newAssets: AssetData[], newBenchmark: BenchmarkData) => {
@@ -101,7 +116,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-4 bg-slate-800 border border-slate-705 p-3 rounded-xl shadow-xs">
             
             {/* Global Tasa Libre de Riesgo (Display only) */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 border-r border-slate-700 pr-4">
               <div className="flex items-center gap-1.5 text-xs text-slate-300 font-medium">
                 <Percent className="h-4 w-4 text-blue-400" />
                 <span>Tasa Libre Riesgo (<strong className="text-white font-mono">Rf</strong>):</span>
@@ -109,6 +124,28 @@ export default function App() {
               <span className="bg-slate-900 border border-slate-700 px-2 py-1 rounded-md text-emerald-400 font-mono text-xs font-bold shadow-inner">
                 {(rfAnnual * 100).toFixed(2)}%
               </span>
+            </div>
+
+            {/* Frecuencia de Datos Global */}
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-slate-300 font-medium">
+                <Clock className="h-4 w-4 text-amber-400" />
+                <span>Frecuencia Datos:</span>
+              </div>
+              <select 
+                value={dataFrequency}
+                onChange={(e) => setDataFrequency(e.target.value)}
+                className="bg-slate-900 border border-slate-700 text-slate-200 outline-none focus:ring-1 focus:ring-blue-500 rounded px-2 py-1 text-xs font-mono"
+              >
+                <option value="daily">Diaria</option>
+                <option value="weekly">Semanal</option>
+                <option value="monthly">Mensual</option>
+                <option value="bimonthly">Bimestral</option>
+                <option value="quarterly">Trimestral</option>
+                <option value="4monthly">Cuatrimestral</option>
+                <option value="semiannual">Semestral</option>
+                <option value="annual">Anual</option>
+              </select>
             </div>
 
             {/* Fecha UTC de Auditoría */}
@@ -216,6 +253,7 @@ export default function App() {
               onRfChange={setRfAnnual}
               isFetchingRf={isFetchingRf}
               onFetchRfRate={fetchRfRate}
+              globalFrequency={dataFrequency}
             />
           </div>
         )}
@@ -228,6 +266,7 @@ export default function App() {
             assetsDb={customAssets}
             benchmarkDb={customBenchmark}
             dates={customDates}
+            periodsPerYear={periodsPerYear}
           />
         )}
 
@@ -236,6 +275,7 @@ export default function App() {
             rfAnnual={rfAnnual} 
             assetsDb={customAssets}
             dates={customDates}
+            periodsPerYear={periodsPerYear}
           />
         )}
 
@@ -245,6 +285,7 @@ export default function App() {
             rfAnnual={rfAnnual} 
             assetsDb={customAssets}
             benchmarkDb={customBenchmark}
+            periodsPerYear={periodsPerYear}
           />
         )}
 

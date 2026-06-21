@@ -16,16 +16,21 @@ interface DataImporterProps {
   onRfChange: (val: number) => void;
   isFetchingRf: boolean;
   onFetchRfRate: () => void;
+  globalFrequency: string;
 }
 
-export default function DataImporter({ onImport, onRestore, currentAssetsCount, currentDatesCount, rfAnnual, onRfChange, isFetchingRf, onFetchRfRate }: DataImporterProps) {
+export default function DataImporter({ onImport, onRestore, currentAssetsCount, currentDatesCount, rfAnnual, onRfChange, isFetchingRf, onFetchRfRate, globalFrequency }: DataImporterProps) {
   const [activeImportTab, setActiveImportTab] = useState<'csv' | 'yfinance'>('csv');
   const [csvContent, setCsvContent] = useState<string>('');
   
   // YFinance State
-  const [yTickers, setYTickers] = useState<string>('AAPL, MSFT, NVDA, TSLA');
+  const [yTickers, setYTickers] = useState<string>('AAPL, MSFT, NVDA, TSLA, AMZN, GOOGL, META, BRK-B, JNJ, V, PG, JPM, UNH, HD, MA');
   const [yBenchmark, setYBenchmark] = useState<string>('SPY');
-  const [yPeriod1, setYPeriod1] = useState<string>('2023-01-01');
+  const [yPeriod1, setYPeriod1] = useState<string>(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() - 5);
+    return d.toISOString().split('T')[0];
+  });
   const [yPeriod2, setYPeriod2] = useState<string>(new Date().toISOString().split('T')[0]);
   const [isFetchingYF, setIsFetchingYF] = useState<boolean>(false);
 
@@ -111,11 +116,31 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
       // Eliminar duplicados
       const uniqueTickers = Array.from(new Set(allTickers));
 
+      let yfInterval = '1mo';
+      let step = 1;
+
+      if (globalFrequency === 'daily' || globalFrequency === 'weekly') {
+        yfInterval = globalFrequency === 'daily' ? '1d' : '1wk';
+        step = 1;
+      } else if (globalFrequency === 'monthly') {
+        step = 1;
+      } else if (globalFrequency === 'bimonthly') {
+        step = 2;
+      } else if (globalFrequency === 'quarterly') {
+        step = 3;
+      } else if (globalFrequency === '4monthly') {
+        step = 4;
+      } else if (globalFrequency === 'semiannual') {
+        step = 6;
+      } else if (globalFrequency === 'annual') {
+        step = 12;
+      }
+
       const reqBody = {
         tickers: uniqueTickers,
         period1: yPeriod1,
         period2: yPeriod2,
-        interval: '1mo'
+        interval: yfInterval
       };
 
       const res = await fetch('/api/yfinance', {
@@ -131,14 +156,21 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
       const data = await res.json();
       
       // Process result to extract common dates
-      // Normally dates align directly by month since '1mo' was used
-      // For simplicity, grab dates from the Benchmark.
       if (!data[bmk] || data[bmk].length === 0) {
         throw new Error(`Data del benchmark ${bmk} no retornó resultados válidos.`);
       }
 
-      const bmkQuotes = data[bmk];
-      const parsedDates = bmkQuotes.map((q: any) => new Date(q.date).toISOString().slice(0, 7)); // YYYY-MM
+      const bmkQuotesRaw = data[bmk];
+      const bmkQuotes: any[] = [];
+      for (let i = bmkQuotesRaw.length - 1; i >= 0; i -= step) {
+        bmkQuotes.push(bmkQuotesRaw[i]);
+      }
+      bmkQuotes.reverse(); // So it's chronological again
+
+      const parsedDates = bmkQuotes.map((q: any) => {
+        const d = new Date(q.date).toISOString();
+        return (globalFrequency === 'daily' || globalFrequency === 'weekly') ? d.slice(0, 10) : d.slice(0, 7);
+      });
       
       const bmkPrices = bmkQuotes.map((q: any) => q.adjclose ?? q.close);
       
@@ -150,19 +182,21 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
 
       const assets: AssetData[] = [];
       for (const ticker of parsedTickers) {
-        const quotes = data[ticker];
-        if (!quotes || quotes.length === 0) {
+        const quotesRaw = data[ticker];
+        if (!quotesRaw || quotesRaw.length === 0) {
           console.warn(`No data for ${ticker}, skipping.`);
           continue;
         }
 
-        // Simplistic approach: map prices corresponding to benchmark dates
-        // A robust application would handle gaps or date misalignment, but we assume monthly sync here.
-        // We will just try to match by YYYY-MM
+        // Map prices corresponding to benchmark dates
         const prices: number[] = [];
         for (let i = 0; i < parsedDates.length; i++) {
-          const targetDate = parsedDates[i];
-          const matchedQuote = quotes.find((q: any) => new Date(q.date).toISOString().slice(0, 7) === targetDate);
+          const targetDateStr = parsedDates[i];
+          const matchedQuote = quotesRaw.find((q: any) => {
+            const d = new Date(q.date).toISOString();
+            const dStr = (globalFrequency === 'daily' || globalFrequency === 'weekly') ? d.slice(0, 10) : d.slice(0, 7);
+            return dStr === targetDateStr;
+          });
           
           if (matchedQuote) {
             prices.push(matchedQuote.adjclose ?? matchedQuote.close);
@@ -515,8 +549,8 @@ Jul 2023,4500,196.45,335.92,41.62,162.33
               </div>
               
               <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-4 space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="col-span-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="md:col-span-2">
                     <label className="block text-[11px] font-bold text-indigo-800 mb-1">Tickers de Activos (Separados por coma)</label>
                     <input 
                       type="text" 
@@ -536,7 +570,7 @@ Jul 2023,4500,196.45,335.92,41.62,162.33
                       placeholder="SPY o ^GSPC"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="md:col-span-2 grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] font-bold text-indigo-800 mb-1">Desde</label>
                       <input 

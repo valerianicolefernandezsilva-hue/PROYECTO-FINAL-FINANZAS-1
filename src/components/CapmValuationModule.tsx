@@ -19,13 +19,15 @@ interface CapmValuationModuleProps {
   rfAnnual: number;
   assetsDb?: AssetData[];
   benchmarkDb?: BenchmarkData;
+  periodsPerYear?: number;
 }
 
 export default function CapmValuationModule({ 
   metrics, 
   rfAnnual, 
   assetsDb = ASSETS_DATABASE, 
-  benchmarkDb = BENCHMARK_DATABASE 
+  benchmarkDb = BENCHMARK_DATABASE,
+  periodsPerYear = 12
 }: CapmValuationModuleProps) {
   const dbAssets = assetsDb;
   const dbBenchmark = benchmarkDb;
@@ -55,13 +57,14 @@ export default function CapmValuationModule({
       index: idx + 1
     }));
 
-    // Parámetros OLS (mensuales)
-    const stats = estimateOLS(assetReturns, marketReturns);
+    // Parámetros OLS
+    const stats = estimateOLS(assetReturns, marketReturns, periodsPerYear);
 
     // Calcular puntos para la línea regresión OLS fits
     const minMkt = Math.min(...pairs.map(p => p.marketReturn));
     const maxMkt = Math.max(...pairs.map(p => p.marketReturn));
     
+    // Convertir el alpha mensual al porcentaje gráfico
     const regressionLine = [
       {
         marketReturn: minMkt,
@@ -79,13 +82,13 @@ export default function CapmValuationModule({
       coefs: stats,
       assetName: asset.name
     };
-  }, [selectedAsset, dbAssets, dbBenchmark]);
+  }, [selectedAsset, dbAssets, dbBenchmark, periodsPerYear]);
 
   // Retornos acumulados del Benchmark para la SML
   const benchmarkReturnAnn = useMemo(() => {
     const mReturns = calculateReturns(dbBenchmark.prices);
-    return mean(mReturns) * 12;
-  }, [dbBenchmark]);
+    return mean(mReturns) * periodsPerYear;
+  }, [dbBenchmark, periodsPerYear]);
 
   // Datos para la Línea del Mercado de Títulos (SML - Security Market Line)
   // E(Ri) = Rf + Beta * (Rm - Rf)
@@ -110,7 +113,11 @@ export default function CapmValuationModule({
         // expected return CAPM
         requiredReturn: Number(((rfAnnual + m.beta * (benchmarkReturnAnn - rfAnnual)) * 100).toFixed(2)),
         alpha: Number((m.alphaJensen * 100).toFixed(2)),
-        isUndervalued: m.alphaJensen > 0
+        isUndervalued: m.alphaJensen > 0,
+        pValBeta: m.pValBeta,
+        pValAlpha: m.pValAlpha,
+        tStatBeta: m.tStatBeta,
+        tStatAlpha: m.tStatAlpha
       }))
     };
   }, [metrics, rfAnnual, benchmarkReturnAnn]);
@@ -176,11 +183,19 @@ export default function CapmValuationModule({
                   <span className="text-base font-bold text-slate-800">{olesRegressionDataset.coefs.rSquared.toFixed(4)}</span>
                 </div>
                 <div className="bg-white p-2 rounded-md shadow-xs font-sans">
-                  <span className="text-[10px] text-gray-400 block uppercase font-mono">Alfa Mensual OLS</span>
+                  <span className="text-[10px] text-gray-400 block uppercase font-mono">Alfa Periódico OLS</span>
                   <span className="text-sm font-bold text-emerald-600">{(olesRegressionDataset.coefs.alphaMonthly * 100).toFixed(3)}%</span>
                 </div>
               </div>
             ) : null}
+
+            <div className="text-[10px] text-slate-500 bg-slate-50 p-2 rounded-md mb-4 border border-slate-100 flex items-start gap-1.5">
+              <span className="text-indigo-400 text-lg leading-none mt-[-2px]">ℹ</span>
+              <p>
+                <strong>¿Por qué esta Beta ($ \beta $) puede no coincidir exactamente con Yahoo Finance?</strong><br/>
+                Yahoo Finance calcula una <em>"Beta (5Y Monthly)"</em> usando exactamente 60 meses de retornos cerrados estrictamente el primer/último día del mes, usando la regresión frente al mercado. El valor aquí calculado emplea los datos de precios exactamente como han sido suministrados (o importados en la pestaña Análisis) con su frecuencia elegida (ej. Diaria, Semanal o Mensual). Diferencias en la zona horaria del snapshot del precio de cierre de los datos extraídos (ej. Close vs Adj Close), variaciones marginales de frecuencia o días exactos de corte producen variaciones numéricas en la covarianza estimada.
+              </p>
+            </div>
 
             {/* Regression Chart */}
             <div className="h-[280px] w-full">
@@ -411,6 +426,7 @@ export default function CapmValuationModule({
                 <th className="p-3 text-right bg-amber-50/30">Retorno Exigido (CAPM)</th>
                 <th className="p-3 text-right">Rendimiento Histórico</th>
                 <th className="p-3 text-right font-medium">Alfa de Jensen (Exceso)</th>
+                <th className="p-3 text-center">Sig. Estadística (p-val)</th>
                 <th className="p-3 text-center">Vedicto de Valuación</th>
                 <th className="p-3">Interpretación del Equilibrio</th>
               </tr>
@@ -433,6 +449,18 @@ export default function CapmValuationModule({
                     {item.alpha > 0 ? '+' : ''}{item.alpha.toFixed(2)}%
                   </td>
 
+                  {/* P-Values econometric tests */}
+                  <td className="p-3 text-center text-[10px]">
+                    <div className="flex flex-col gap-0.5 whitespace-nowrap">
+                      <span className={item.pValBeta < 0.05 ? 'text-indigo-600 font-bold' : 'text-gray-400'}>
+                        $\beta$: {item.pValBeta.toFixed(3)}
+                      </span>
+                      <span className={item.pValAlpha < 0.05 ? 'text-indigo-600 font-bold' : 'text-gray-400'}>
+                        $\alpha$: {item.pValAlpha.toFixed(3)}
+                      </span>
+                    </div>
+                  </td>
+
                   {/* Veredicto */}
                   <td className="p-3 text-center">
                     <span className={`px-2.5 py-1 rounded text-[10px] font-bold ${
@@ -440,7 +468,7 @@ export default function CapmValuationModule({
                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-200/50' 
                         : 'bg-rose-100 text-rose-800 border border-rose-200/50'
                     }`}>
-                      {item.isUndervalued ? 'SUBVALORADO (Compra)' : 'SOBREVALORADO (Venta)'}
+                      {item.isUndervalued ? 'SUBVALORADO' : 'SOBREVALORADO'}
                     </span>
                   </td>
 
@@ -462,6 +490,9 @@ export default function CapmValuationModule({
           </h4>
           <p className="text-[11px] text-slate-600 leading-relaxed">
             El <strong>Alfa de Jensen ($\alpha$)</strong> representa el retorno anormal del activo por encima de los requerimientos de la SML. Si un activo se encuentra en equilibrio estricto, su Alfa de Jensen debería ser exactamente igual a $0.0\%$. Un Alfa significativamente superior a cero indica una ineficiencia positiva que el administrador del portafolio puede explotar para generar rendimientos de arbitraje activo.
+          </p>
+          <p className="text-[11px] text-slate-600 leading-relaxed mt-2 border-t border-slate-200 pt-2">
+            <strong className="text-indigo-800">Tests Econométricos (Significancia Estadística):</strong> Los p-values tabulados corresponden a un t-test estándar ($H_0$: coeficiente $= 0$). Un p-value menor a 0.05 (<span className="text-indigo-600 font-bold">en índigo</span>) indica que el coeficiente (ya sea Beta o Alfa) es estadísticamente significativo al nivel de confianza del 95%. Un Alfa no significativo ($p &gt; 0.05$) implica que el rendimiento excedente carece de solidez estadística y bien podría deberse únicamente a la varianza muestral aleatoria, en lugar de a la genuina habilidad (habilidad del manager / mispricing del activo).
           </p>
         </div>
 

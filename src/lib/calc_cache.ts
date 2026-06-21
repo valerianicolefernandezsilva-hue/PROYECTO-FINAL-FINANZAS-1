@@ -22,45 +22,46 @@ import { PerformanceMetrics } from '../types';
  */
 export function computeAllMetrics(
   rfAnnual: number,
+  periodsPerYear: number = 12,
   assetsDb = ASSETS_DATABASE,
   benchmarkDb = BENCHMARK_DATABASE
 ): PerformanceMetrics[] {
   const benchmarkPrices = benchmarkDb.prices;
   const benchmarkReturns = calculateReturns(benchmarkPrices);
-  const benchmarkAnnReturn = mean(benchmarkReturns) * 12;
-  const rfMonthly = rfAnnual / 12;
+  const benchmarkAnnReturn = mean(benchmarkReturns) * periodsPerYear;
+  const rfPeriodic = rfAnnual / periodsPerYear;
 
   return assetsDb.map(asset => {
     const assetReturns = calculateReturns(asset.prices);
     
-    // 1. Retorno esperado anualizado (R_mensual_medio * 12)
-    const annualReturn = mean(assetReturns) * 12;
+    // 1. Retorno esperado anualizado
+    const annualReturn = mean(assetReturns) * periodsPerYear;
     
-    // 2. Volatilidad anualizada (DesvEst_mensual * sqrt(12))
-    const annualVolatility = standardDeviation(assetReturns) * Math.sqrt(12);
+    // 2. Volatilidad anualizada
+    const annualVolatility = standardDeviation(assetReturns) * Math.sqrt(periodsPerYear);
     
     // 3. Sharpe Ratio
     const sharpeRatio = annualVolatility === 0 ? 0 : (annualReturn - rfAnnual) / annualVolatility;
     
     // 4. Sortino Ratio
-    const downsideDevMonthly = calculateDownsideDeviation(assetReturns, rfMonthly);
-    const annualDownsideVolatility = downsideDevMonthly * Math.sqrt(12);
+    const downsideDevPeriodic = calculateDownsideDeviation(assetReturns, rfPeriodic);
+    const annualDownsideVolatility = downsideDevPeriodic * Math.sqrt(periodsPerYear);
     const sortinoRatio = annualDownsideVolatility === 0 ? 0 : (annualReturn - rfAnnual) / annualDownsideVolatility;
     
     // 5. Máximo Drawdown
     const maxDrawdown = calculateMaxDrawdown(asset.prices);
     
-    // 6. Value at Risk (VaR 95% mensual histórico)
+    // 6. Value at Risk
     const var95 = calculateHistoricalVaR95(assetReturns);
     
-    // 7. Conditional Value at Risk (CVaR 95% mensual histórico)
+    // 7. Conditional Value at Risk
     const cvar95 = calculateExpectedShortfall95(assetReturns, var95);
     
     // 8. Calmar Ratio
     const calmarRatio = maxDrawdown === 0 ? 0 : annualReturn / maxDrawdown;
     
     // 9. Beta por regresión OLS y R_cuadrado (R^2)
-    const ols = estimateOLS(assetReturns, benchmarkReturns);
+    const ols = estimateOLS(assetReturns, benchmarkReturns, periodsPerYear);
     
     // 10. Alfa de Jensen anualizado: R_i - [ R_f + Beta_i * (R_m - R_f) ]
     const expectedCapmReturn = rfAnnual + ols.beta * (benchmarkAnnReturn - rfAnnual);
@@ -81,7 +82,11 @@ export function computeAllMetrics(
       calmarRatio,
       beta: ols.beta,
       alphaJensen,
-      rSquared: ols.rSquared
+      rSquared: ols.rSquared,
+      tStatBeta: ols.tStatBeta,
+      pValBeta: ols.pValBeta,
+      tStatAlpha: ols.tStatAlpha,
+      pValAlpha: ols.pValAlpha
     };
   });
 }

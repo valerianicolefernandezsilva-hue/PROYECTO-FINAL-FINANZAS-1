@@ -21,4 +21,8 @@ export interface PerformanceMetrics {
   beta: number;               // Beta frente a mercado
   alphaJensen: number;        // Alfa de Jensen anualizado
   rSquared: number;           // R cuadrado de regresión
+  tStatBeta: number;          // t-statistic para beta
+  pValBeta: number;           // p-value para beta
+  tStatAlpha: number;         // t-statistic para alpha
+  pValAlpha: number;          // p-value para alpha
 }
