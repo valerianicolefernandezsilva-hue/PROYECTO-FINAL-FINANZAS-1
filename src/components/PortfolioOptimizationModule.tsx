@@ -95,11 +95,47 @@ export default function PortfolioOptimizationModule({
       });
     }
 
+    // Frontera Eficiente Aproximada (Límite superior de Simulación)
+    const mvpRisk = result.minVarPortfolio.risk;
+    const candidates = result.portfolios
+      .filter(p => p.risk >= mvpRisk)
+      .sort((a,b) => a.risk - b.risk);
+    
+    const efPoints: {risk: number, return: number}[] = [];
+    let maxReturnSeen = -Infinity;
+    
+    const bins = 40;
+    const maxCandidateRisk = Math.max(...candidates.map(p => p.risk), mvpRisk + 0.01);
+    const step = (maxCandidateRisk - mvpRisk) / bins;
+    
+    for (let i = 0; i <= bins; i++) {
+        const binStart = mvpRisk + i * step;
+        const binEnd = mvpRisk + (i + 1) * step;
+        const inBin = candidates.filter(p => p.risk >= binStart && p.risk < binEnd);
+        if (inBin.length > 0) {
+            const bestInBin = inBin.reduce((prev, current) => (prev.return > current.return) ? prev : current);
+            if (bestInBin.return >= maxReturnSeen) {
+                efPoints.push({
+                    risk: Number((bestInBin.risk * 100).toFixed(2)),
+                    return: Number((bestInBin.return * 100).toFixed(2))
+                });
+                maxReturnSeen = bestInBin.return;
+            }
+        }
+    }
+
+    // Smooth EF slightly
+    const smoothedEf = efPoints.filter((pt, index, arr) => {
+        if (index === 0 || index === arr.length - 1) return true;
+        return pt.return > arr[index-1].return;
+    });
+
     return {
       optimizer,
       mcResult: result,
       correlationMatrix,
-      cmlPoints
+      cmlPoints,
+      efPoints: smoothedEf
     };
   }, [activeTickers, simSize, rfAnnual]);
 
@@ -336,6 +372,10 @@ export default function PortfolioOptimizationModule({
 
               {/* Leyenda Interactiva de Portafolios Encontrados */}
               <div className="flex gap-2.5">
+                <div className="bg-emerald-100 text-emerald-900 px-2.5 py-1.5 rounded-lg text-xs leading-none flex items-center gap-1.5 font-medium border border-emerald-200">
+                  <span className="w-4 h-[2px] bg-emerald-600 inline-block" />
+                  Frontera Eficiente
+                </div>
                 <div className="bg-blue-100 text-blue-900 px-2.5 py-1.5 rounded-lg text-xs leading-none flex items-center gap-1.5 font-medium border border-blue-200">
                   <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
                   MVP: Riesgo Mínimo
@@ -425,7 +465,10 @@ export default function PortfolioOptimizationModule({
                     {/* 3. Línea del Mercado de Capitales (CML) */}
                     <Scatter name="Línea CML (Capital Market Line)" data={optimizationResults.cmlPoints} fill="#ef4444" line={{ stroke: '#ef4444', strokeWidth: 1.5, strokeDasharray: '4 4' }} opacity={0.8} r={0} />
 
-                    {/* 4. Portafolio Mínima Varianza MVP (Punto Azul Grande) */}
+                    {/* 4. Línea de Frontera Eficiente de Markowitz */}
+                    <Scatter name="Frontera Eficiente" data={optimizationResults.efPoints} fill="#10b981" line={{ stroke: '#10b981', strokeWidth: 2 }} opacity={1} r={0} />
+
+                    {/* 5. Portafolio Mínima Varianza MVP (Punto Azul Grande) */}
                     <Scatter name="Portafolio MVP" data={[{
                       risk: Number((optimizationResults.mcResult.minVarPortfolio.risk * 100).toFixed(2)),
                       return: Number((optimizationResults.mcResult.minVarPortfolio.return * 100).toFixed(2)),

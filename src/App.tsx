@@ -6,13 +6,12 @@
 import React, { useState, useMemo } from 'react';
 import { 
   TrendingUp, Layers, Award, Sparkles, BookOpen, Clock, 
-  HelpCircle, Percent, Settings, ChevronRight 
+  HelpCircle, Percent, Settings, ChevronRight, Loader2, Globe 
 } from 'lucide-react';
 import { computeAllMetrics } from './lib/calc_cache';
 import RiskReturnModule from './components/RiskReturnModule';
 import PortfolioOptimizationModule from './components/PortfolioOptimizationModule';
 import CapmValuationModule from './components/CapmValuationModule';
-import PromptEvaluationGuide from './components/PromptEvaluationGuide';
 import ReadmeViewer from './components/ReadmeViewer';
 
 // Importar base de datos de origen y tipos
@@ -25,6 +24,25 @@ export default function App() {
 
   // Control Maestro Global de Tasa Libre de Riesgo (Risk-free Rate)
   const [rfAnnual, setRfAnnual] = useState<number>(0.04); // Default 4%
+  const [isFetchingRf, setIsFetchingRf] = useState<boolean>(false);
+
+  const fetchRfRate = async () => {
+    try {
+      setIsFetchingRf(true);
+      const res = await fetch('/api/yfinance-quote?ticker=^IRX');
+      if (!res.ok) throw new Error('Failed to fetch IRX rate');
+      const data = await res.json();
+      if (data.regularMarketPrice) {
+        // Yield is returned in percentage e.g. 4.5
+        setRfAnnual(Number((data.regularMarketPrice / 100).toFixed(4)));
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Error obteniendo la tasa libre de riesgo de Yahoo Finance.');
+    } finally {
+      setIsFetchingRf(false);
+    }
+  };
 
   // Control de visibilidad del importador de datos
   const [showImporter, setShowImporter] = useState<boolean>(false);
@@ -82,27 +100,15 @@ export default function App() {
           {/* Panel de Controles Maestros Flotante */}
           <div className="flex flex-wrap items-center gap-4 bg-slate-800 border border-slate-705 p-3 rounded-xl shadow-xs">
             
-            {/* Control Tasa Libre de Riesgo */}
+            {/* Global Tasa Libre de Riesgo (Display only) */}
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5 text-xs text-slate-300 font-medium">
                 <Percent className="h-4 w-4 text-blue-400" />
                 <span>Tasa Libre Riesgo (<strong className="text-white font-mono">Rf</strong>):</span>
               </div>
-              <div className="flex items-center gap-2">
-                <input 
-                  type="range" 
-                  min="0.0" 
-                  max="0.10" 
-                  step="0.005"
-                  value={rfAnnual}
-                  onChange={(e) => setRfAnnual(parseFloat(e.target.value))}
-                  className="w-24 accent-blue-500 h-1 bg-slate-700 rounded-lg cursor-pointer"
-                  id="rf-master-slider"
-                />
-                <span className="bg-slate-950 px-2 py-1 rounded font-mono text-xs font-bold text-emerald-400 border border-slate-800">
-                  {(rfAnnual * 100).toFixed(1)}%
-                </span>
-              </div>
+              <span className="bg-slate-900 border border-slate-700 px-2 py-1 rounded-md text-emerald-400 font-mono text-xs font-bold shadow-inner">
+                {(rfAnnual * 100).toFixed(2)}%
+              </span>
             </div>
 
             {/* Fecha UTC de Auditoría */}
@@ -165,20 +171,6 @@ export default function App() {
 
             {/* Tab 4 */}
             <button
-              onClick={() => setActiveTab('ai-audit')}
-              className={`px-4 py-2.5 rounded-lg text-xs font-bold flex items-center gap-2 transition-all shrink-0 ${
-                activeTab === 'ai-audit'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-              }`}
-              id="tab-ai-audit"
-            >
-              <Sparkles className="h-4 w-4 text-amber-500" />
-              Evaluación Crítica IA [Rubrica F]
-            </button>
-
-            {/* Tab 5 (Manual de Instrucciones / README) */}
-            <button
               onClick={() => setActiveTab('readme')}
               className={`px-4 py-2.5 rounded-lg text-xs font-bold flex items-center gap-2 transition-all shrink-0 ${
                 activeTab === 'readme'
@@ -220,6 +212,10 @@ export default function App() {
               onRestore={handleRestore}
               currentAssetsCount={customAssets.length}
               currentDatesCount={customDates.length}
+              rfAnnual={rfAnnual}
+              onRfChange={setRfAnnual}
+              isFetchingRf={isFetchingRf}
+              onFetchRfRate={fetchRfRate}
             />
           </div>
         )}
@@ -250,10 +246,6 @@ export default function App() {
             assetsDb={customAssets}
             benchmarkDb={customBenchmark}
           />
-        )}
-
-        {activeTab === 'ai-audit' && (
-          <PromptEvaluationGuide />
         )}
 
         {activeTab === 'readme' && (

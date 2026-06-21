@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useRef } from 'react';
-import { UploadCloud, CheckCircle, RefreshCw, FileText, Download, AlertCircle, PlayCircle } from 'lucide-react';
+import { UploadCloud, CheckCircle, RefreshCw, FileText, Download, AlertCircle, PlayCircle, Globe, Loader2 } from 'lucide-react';
 import { AssetData, BenchmarkData, ASSETS_DATABASE, BENCHMARK_DATABASE, DATES } from '../data/refinitiv_data';
 
 interface DataImporterProps {
@@ -12,10 +12,23 @@ interface DataImporterProps {
   onRestore: () => void;
   currentAssetsCount: number;
   currentDatesCount: number;
+  rfAnnual: number;
+  onRfChange: (val: number) => void;
+  isFetchingRf: boolean;
+  onFetchRfRate: () => void;
 }
 
-export default function DataImporter({ onImport, onRestore, currentAssetsCount, currentDatesCount }: DataImporterProps) {
+export default function DataImporter({ onImport, onRestore, currentAssetsCount, currentDatesCount, rfAnnual, onRfChange, isFetchingRf, onFetchRfRate }: DataImporterProps) {
+  const [activeImportTab, setActiveImportTab] = useState<'csv' | 'yfinance'>('csv');
   const [csvContent, setCsvContent] = useState<string>('');
+  
+  // YFinance State
+  const [yTickers, setYTickers] = useState<string>('AAPL, MSFT, NVDA, TSLA');
+  const [yBenchmark, setYBenchmark] = useState<string>('SPY');
+  const [yPeriod1, setYPeriod1] = useState<string>('2023-01-01');
+  const [yPeriod2, setYPeriod2] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [isFetchingYF, setIsFetchingYF] = useState<boolean>(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -81,6 +94,108 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
     reader.readAsText(file);
   };
 
+  const handleFetchYFinance = async () => {
+    try {
+      setIsFetchingYF(true);
+      setErrorMsg(null);
+      setSuccessMsg(null);
+
+      const parsedTickers = yTickers.split(',').map(t => t.trim().toUpperCase()).filter(t => t !== '');
+      const bmk = yBenchmark.trim().toUpperCase() || 'SPY';
+      
+      if (parsedTickers.length === 0) {
+        throw new Error('Debes ingresar al menos un ticker valido.');
+      }
+
+      const allTickers = [bmk, ...parsedTickers];
+      // Eliminar duplicados
+      const uniqueTickers = Array.from(new Set(allTickers));
+
+      const reqBody = {
+        tickers: uniqueTickers,
+        period1: yPeriod1,
+        period2: yPeriod2,
+        interval: '1mo'
+      };
+
+      const res = await fetch('/api/yfinance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody)
+      });
+
+      if (!res.ok) {
+        throw new Error('Fallo la llamada al backend proxy de Yahoo Finance.');
+      }
+
+      const data = await res.json();
+      
+      // Process result to extract common dates
+      // Normally dates align directly by month since '1mo' was used
+      // For simplicity, grab dates from the Benchmark.
+      if (!data[bmk] || data[bmk].length === 0) {
+        throw new Error(`Data del benchmark ${bmk} no retornó resultados válidos.`);
+      }
+
+      const bmkQuotes = data[bmk];
+      const parsedDates = bmkQuotes.map((q: any) => new Date(q.date).toISOString().slice(0, 7)); // YYYY-MM
+      
+      const bmkPrices = bmkQuotes.map((q: any) => q.adjclose ?? q.close);
+      
+      const benchmarkData: BenchmarkData = {
+        ticker: bmk,
+        name: `${bmk} Index (Yahoo Finance)`,
+        prices: bmkPrices
+      };
+
+      const assets: AssetData[] = [];
+      for (const ticker of parsedTickers) {
+        const quotes = data[ticker];
+        if (!quotes || quotes.length === 0) {
+          console.warn(`No data for ${ticker}, skipping.`);
+          continue;
+        }
+
+        // Simplistic approach: map prices corresponding to benchmark dates
+        // A robust application would handle gaps or date misalignment, but we assume monthly sync here.
+        // We will just try to match by YYYY-MM
+        const prices: number[] = [];
+        for (let i = 0; i < parsedDates.length; i++) {
+          const targetDate = parsedDates[i];
+          const matchedQuote = quotes.find((q: any) => new Date(q.date).toISOString().slice(0, 7) === targetDate);
+          
+          if (matchedQuote) {
+            prices.push(matchedQuote.adjclose ?? matchedQuote.close);
+          } else {
+            // Fill with previous logic or carry over
+            prices.push(prices.length > 0 ? prices[prices.length - 1] : 100);
+          }
+        }
+
+        assets.push({
+          ticker,
+          name: `${ticker} (YFinance)`,
+          sector: "Otros",
+          type: "Variable",
+          marketCap: "N/A",
+          volume: "N/A",
+          prices
+        });
+      }
+
+      if (assets.length === 0) {
+        throw new Error('No se pudo encontrar datos históricos para ninguno de los activos solicitados.');
+      }
+
+      onImport(parsedDates, assets, benchmarkData);
+      setSuccessMsg(`Datos de Yahoo Finance cargados: ${assets.length} activos y ${bmk} (Benchmark) sobre ${parsedDates.length} periodos mensuales.`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Ocurrió un error al cargar desde Yahoo Finance.');
+    } finally {
+      setIsFetchingYF(false);
+    }
+  };
+
   // Analítica del CSV para su validación
   const processAndApply = () => {
     if (!csvContent.trim()) {
@@ -91,6 +206,7 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
     try {
       setErrorMsg(null);
       setSuccessMsg(null);
+      // ... rest of the parsing ...
 
       const lines = csvContent.split('\n').map(l => l.trim()).filter(l => l !== '');
       if (lines.length < 2) {
@@ -223,19 +339,29 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
           Origen, Configuración e Importación de Datos
         </h3>
         
-        <div className="text-xs text-gray-600 leading-relaxed space-y-2.5">
+        {/* Selector de modo de importación */}
+        <div className="flex gap-2 mt-4">
+          <button 
+            onClick={() => setActiveImportTab('csv')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${activeImportTab === 'csv' ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+          >
+            Importar desde Archivo CSV
+          </button>
+          <button 
+            onClick={() => setActiveImportTab('yfinance')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${activeImportTab === 'yfinance' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100'}`}
+          >
+            <Globe className="h-4 w-4" /> Importar desde Yahoo Finance
+          </button>
+        </div>
+
+        <div className="text-xs text-gray-600 leading-relaxed space-y-2.5 mt-3">
           <p>
-            🚀 <strong>¿De dónde salieron los datos actuales?:</strong> Los datos por defecto pregrabados en la herramienta emulan las exportaciones mensuales reales de series continuas de 3 años de <strong>Refinitiv Workspace (LSEG)</strong> correspondientes al periodo de <strong>Junio 2023 - Junio 2026</strong>. Contiene un benchmark global unificado (el índice <strong>S&P 500</strong> con ticker <code>SPX</code>) y un universo diversificado de 30 activos seleccionables que cubren múltiples clases de instrumentos (Renta Variable de 6 sectores, Commodities, Renta Fija con ETFs de bonos de corto/largo plazo y Fondos de Inversión Inmobiliaria).
+            🚀 <strong>¿De dónde salieron los datos actuales?:</strong> Los datos por defecto pregrabados en la herramienta emulan las exportaciones mensuales reales de <strong>Refinitiv Workspace (LSEG)</strong>.
           </p>
           <p>
-            📥 <strong>¿Cómo puedes cargar tus propios datos?:</strong> Puedes importar cualquier matriz de precios en Excel/Python guardándola en formato <strong>CSV plano</strong> (valores separados por comas, punto y coma, o tabs). Las condiciones estructurales son simples:
+            📥 <strong>¿Cómo cargar tus propios datos?:</strong> Puedes usar la herramienta Yahoo Finance en tiempo real para generar portafolios a medida, o subir un formato CSV personalizado para control total sobre precios.
           </p>
-          <ul className="list-disc pl-5 space-y-1 text-gray-500 text-[11px]">
-            <li>La primera fila debe contener los nombres (tickers) de las columnas (ej: <code>Fecha,SPX,AAPL,MSFT,NVDA...</code>).</li>
-            <li>La columna de fecha/meses se detecta automáticamente si contiene términos como "Fecha", "Date" o similar.</li>
-            <li>El modelo de valoración CAPM y OLS usará automáticamente como Benchmark aquella columna que lleve como nombre <code>SPX</code>, <code>SPY</code>, <code>Benchmark</code>, <code>SP500</code> o <code>S_P_500</code>. Cualquier otra columna será tratada como un activo individual diversificado.</li>
-            <li>Todas las filas de datos deben contener precios históricos correlativos en orden cronológico (pueden ser de cualquier periodicidad: semanal, mensual, trimestral).</li>
-          </ul>
         </div>
       </div>
 
@@ -305,43 +431,150 @@ export default function DataImporter({ onImport, onRestore, currentAssetsCount, 
           </div>
         </div>
 
-        {/* Lado derecho: Campo de texto Editor CSV */}
+        {/* Lado derecho: Campo de texto Editor CSV o Formulario Yahoo Finance */}
         <div className="lg:col-span-2 space-y-3.5">
-          <div className="flex justify-between items-center">
-            <span className="text-xs font-bold text-gray-800 uppercase tracking-widest block">Editor de Datos Planos (CSV)</span>
-            <div className="flex gap-2 items-center">
-              
-              {/* Botón Subir Archivo Físico */}
-              <input
-                type="file"
-                accept=".csv, .txt"
-                onChange={handleFileUpload}
-                ref={fileInputRef}
-                className="hidden"
-                id="physical-file-input"
+          
+          <div className="bg-slate-900 border border-slate-700/50 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm mb-4">
+            <div className="flex flex-col">
+              <span className="text-[11px] uppercase font-bold tracking-widest text-emerald-400">Tasa Libre de Riesgo Global</span>
+              <span className="text-[10px] text-slate-400">Usada referencialmente en todos los modelos (e.g. 13-Week T-Bill)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input 
+                type="number" 
+                min="0" 
+                max="50" 
+                step="0.1"
+                value={Number((rfAnnual * 100).toFixed(2))}
+                onChange={(e) => onRfChange(parseFloat(e.target.value) / 100)}
+                className="w-16 h-8 bg-slate-800 border border-slate-600 rounded-lg text-center font-mono text-xs text-emerald-300 focus:outline-none focus:border-blue-500"
               />
+              <span className="text-xs font-mono text-slate-400 mr-2">%</span>
+              
               <button
-                onClick={() => fileInputRef.current?.click()}
-                className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
+                onClick={onFetchRfRate}
+                disabled={isFetchingRf}
+                className="flex items-center gap-1.5 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 px-3 py-2 rounded-lg text-[10px] font-bold uppercase transition-colors"
+                title="Obtener Tasa Actual de 13-Week T-Bill de Yahoo Finance"
               >
-                <UploadCloud className="h-3.5 w-3.5" /> Subir archivo .CSV
+                {isFetchingRf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe className="h-3.5 w-3.5" />}
+                Importar T-Bill Yield
               </button>
             </div>
           </div>
 
-          <textarea
-            value={csvContent}
-            onChange={(e) => setCsvContent(e.target.value)}
-            placeholder="Pega las líneas de tu archivo CSV aquí, o arrastra/sube un archivo. formato sugerido:
+          {activeImportTab === 'csv' ? (
+            <>
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-bold text-gray-800 uppercase tracking-widest block">Editor de Datos Planos (CSV)</span>
+                <div className="flex gap-2 items-center">
+                  
+                  {/* Botón Subir Archivo Físico */}
+                  <input
+                    type="file"
+                    accept=".csv, .txt"
+                    onChange={handleFileUpload}
+                    ref={fileInputRef}
+                    className="hidden"
+                    id="physical-file-input"
+                  />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" /> Subir archivo .CSV
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                value={csvContent}
+                onChange={(e) => setCsvContent(e.target.value)}
+                placeholder="Pega las líneas de tu archivo CSV aquí, o arrastra/sube un archivo. formato sugerido:
 Fecha,SPX,AAPL,MSFT,NVDA,GLD
 Jun 2023,4400,179.58,335.02,38.95,160.01
 Jul 2023,4500,196.45,335.92,41.62,162.33
 ..."
-            className="w-full h-[180px] bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-xs focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
-            id="csv-text-editor"
-          />
+                className="w-full h-[180px] bg-slate-900 text-slate-200 p-4 rounded-xl font-mono text-xs focus:ring-1 focus:ring-blue-500 focus:outline-hidden"
+                id="csv-text-editor"
+              />
 
-          {/* Mensajes de feedback */}
+              {/* Botón de envío principal */}
+              <button
+                onClick={processAndApply}
+                className="w-full bg-slate-950 hover:bg-slate-900 border border-slate-800 text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex items-center justify-center gap-2"
+                id="apply-import-btn"
+              >
+                <CheckCircle className="h-4 w-4" /> Aplicar Datos CSV
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-bold text-indigo-800 uppercase tracking-widest block">Consultar Live Yahoo Finance</span>
+              </div>
+              
+              <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-4 space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-indigo-800 mb-1">Tickers de Activos (Separados por coma)</label>
+                    <input 
+                      type="text" 
+                      value={yTickers}
+                      onChange={(e) => setYTickers(e.target.value)}
+                      className="w-full p-2.5 rounded-lg border border-indigo-200 text-xs font-mono focus:ring-2 focus:ring-indigo-400 outline-hidden"
+                      placeholder="AAPL, MSFT, TSLA, GLD"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-indigo-800 mb-1">Ticker del Benchmark (S&P 500 por Defecto)</label>
+                    <input 
+                      type="text" 
+                      value={yBenchmark}
+                      onChange={(e) => setYBenchmark(e.target.value)}
+                      className="w-full p-2.5 rounded-lg border border-indigo-200 text-xs font-mono focus:ring-2 focus:ring-indigo-400 outline-hidden"
+                      placeholder="SPY o ^GSPC"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-800 mb-1">Desde</label>
+                      <input 
+                        type="date" 
+                        value={yPeriod1}
+                        onChange={(e) => setYPeriod1(e.target.value)}
+                        className="w-full p-2 rounded-lg border border-indigo-200 text-xs font-mono focus:ring-2 focus:ring-indigo-400 outline-hidden"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-800 mb-1">Hasta</label>
+                      <input 
+                        type="date" 
+                        max={new Date().toISOString().split('T')[0]}
+                        value={yPeriod2}
+                        onChange={(e) => setYPeriod2(e.target.value)}
+                        className="w-full p-2 rounded-lg border border-indigo-200 text-xs font-mono focus:ring-2 focus:ring-indigo-400 outline-hidden"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={handleFetchYFinance}
+                disabled={isFetchingYF}
+                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex items-center justify-center gap-2"
+              >
+                {isFetchingYF ? (
+                  <><Loader2 className="h-4 w-4 animate-spin" /> Obteniendo Datos (Puede tomar unos segundos)...</>
+                ) : (
+                  <><Globe className="h-4 w-4" /> Importar desde Yahoo Finance</>
+                )}
+              </button>
+            </>
+          )}
+
+          {/* Mensajes de feedback compartidos */}
           {errorMsg && (
             <div className="bg-red-50 text-red-800 p-3 rounded-lg border border-red-100 flex items-start gap-2 text-xs leading-relaxed" id="import-error-banner">
               <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
@@ -355,17 +588,7 @@ Jul 2023,4500,196.45,335.92,41.62,162.33
               <span>{successMsg}</span>
             </div>
           )}
-
-          {/* Botón de envío principal */}
-          <button
-            onClick={processAndApply}
-            className="w-full bg-slate-950 hover:bg-slate-900 border border-slate-800 text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-all shadow-sm flex items-center justify-center gap-2"
-            id="apply-import-btn"
-          >
-            <CheckCircle className="h-4 w-4" /> Aplicar Datos Personalizados
-          </button>
         </div>
-
       </div>
 
     </div>
