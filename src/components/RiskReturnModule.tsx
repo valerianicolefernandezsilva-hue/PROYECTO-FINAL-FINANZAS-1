@@ -130,7 +130,6 @@ export default function RiskReturnModule({
     }));
 
     // Añadir Benchmark S&P 500 al scatter
-    // Calcular rendimiento y vol del benchmark
     const bPrice = dbBenchmark.prices;
     const bRets: number[] = [];
     for (let i = 1; i < bPrice.length; i++) {
@@ -290,7 +289,7 @@ export default function RiskReturnModule({
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
               <div>
                 <h3 className="font-bold text-gray-900 text-lg">Evolución Histórica de Precios</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Junio 2023 - Junio 2026 (Refinitiv Workspace)</p>
+                <p className="text-xs text-gray-500 mt-0.5">Junio 2022 - Junio 2026 (Refinitiv Workspace)</p>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -312,7 +311,7 @@ export default function RiskReturnModule({
               </div>
             </div>
 
-            {/* Selector de Rango de Fechas */}
+            {/* Selector de Rango de Fechas - Inputs no arrastrables y sin puntos */}
             <div className="my-4 bg-slate-50 rounded-lg p-4 border border-slate-100">
               <div className="flex justify-between items-center text-xs text-slate-700 font-medium mb-2">
                 <span>Rango Temporal Seleccionado:</span>
@@ -327,16 +326,16 @@ export default function RiskReturnModule({
                   min="0" 
                   max={dateRange.end - 1} 
                   value={dateRange.start}
-                  onChange={(e) => setDateRange({ ...dateRange, start: parseInt(e.target.value) })}
-                  className="w-full accent-blue-600 h-1 bg-gray-200 rounded-lg cursor-pointer"
+                  disabled
+                  className="w-full accent-blue-600 h-1 bg-gray-200 rounded-lg appearance-none pointer-events-none [&::-webkit-slider-thumb]:appearance-none [&::-moz-range-thumb]:appearance-none"
                 />
                 <input 
                   type="range" 
                   min={dateRange.start + 1} 
                   max={dbDates.length - 1} 
                   value={dateRange.end}
-                  onChange={(e) => setDateRange({ ...dateRange, end: parseInt(e.target.value) })}
-                  className="w-full accent-blue-600 h-1 bg-gray-200 rounded-lg cursor-pointer"
+                  disabled
+                  className="w-full accent-blue-600 h-1 bg-gray-200 rounded-lg appearance-none pointer-events-none [&::-webkit-slider-thumb]:appearance-none [&::-moz-range-thumb]:appearance-none"
                 />
                 <span className="text-[10px] font-mono text-gray-400 shrink-0">{dbDates[dbDates.length - 1]}</span>
               </div>
@@ -396,7 +395,7 @@ export default function RiskReturnModule({
             <div className="mt-4 p-3.5 bg-amber-50 rounded-lg border border-amber-100 flex items-start gap-2.5">
               <Info className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
               <p className="text-[11px] text-amber-800 leading-relaxed">
-                <strong>Análisis de Normalización Estándar (Base 100):</strong> Permite realizar una comparación visual objetiva de rentabilidades acumuladas entre activos de precios nominales drásticamente desiguales. Por ejemplo, al iniciar en Junio 2023 en 100%, se puede ver cómo $100 invertidos en NVIDIA escalan a más de $500 frente al comportamiento del S&P 500.
+                <strong>Análisis de Normalización Estándar (Base 100):</strong> Permite realizar una comparación visual objetiva de rentabilidades acumuladas entre activos de precios nominales drásticamente desiguales. Por ejemplo, al iniciar en Junio 2022 en 100%, se puede ver cómo $100 invertidos en NVIDIA escalan a más de $500 frente al comportamiento del S&P 500.
               </p>
             </div>
 
@@ -419,23 +418,25 @@ export default function RiskReturnModule({
 
           <div className="h-[350px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <ScatterChart margin={{ top: 20, right: 20, left: -20, bottom: 5 }}>
+              <ScatterChart margin={{ top: 20, right: 20, left: -20, bottom: 20 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis 
                   type="number" 
                   dataKey="risk" 
                   name="Volatilidad" 
-                  unit="%" 
+                  tickFormatter={(v) => `${v}%`}
                   tick={{ fontSize: 10 }}
-                  label={{ value: 'Riesgo Anualizado (Volatilidad %)', position: 'insideBottom', offset: -5, fontSize: 11, fill: '#64748b' }}
+                  stroke="#cbd5e1"
+                  label={{ value: 'Riesgo Anualizado (Volatilidad %)', position: 'insideBottom', offset: -10, fontSize: 11, fill: '#64748b' }}
                 />
                 <YAxis 
                   type="number" 
                   dataKey="return" 
                   name="Retorno" 
-                  unit="%" 
+                  tickFormatter={(v) => `${v}%`}
                   tick={{ fontSize: 10 }}
-                  label={{ value: 'Rendimiento Esperado Anualizado (%)', angle: -90, position: 'insideLeft', offset: 10, fontSize: 11, fill: '#64748b' }}
+                  stroke="#cbd5e1"
+                  label={{ value: 'Rendimiento Esperado Anualizado (%)', angle: -90, position: 'insideLeft', offset: -5, dy: 60, fontSize: 11, fill: '#64748b' }}
                 />
                 <Tooltip 
                   cursor={{ strokeDasharray: '3 3' }} 
@@ -448,7 +449,7 @@ export default function RiskReturnModule({
                           <p>Clase: <span className="font-medium">{data.type}</span></p>
                           <p>Sector: <span className="font-medium text-slate-300">{data.sector}</span></p>
                           <hr className="my-1 border-slate-700" />
-                          <p>Retorno Anualizado: <span className="font-bold text-emerald-400">{data.return}%</span></p>
+                          <p>Rendimiento Anualizado: <span className="font-bold text-emerald-400">{data.return}%</span></p>
                           <p>Volatilidad Anualizada: <span className="font-bold text-rose-400">{data.risk}%</span></p>
                         </div>
                       );
@@ -458,7 +459,6 @@ export default function RiskReturnModule({
                 />
                 <Scatter name="Activos" data={scatterData}>
                   {scatterData.map((entry, index) => {
-                    // Colores según clase de activo
                     let color = '#3b82f6'; // Acciones (Azul)
                     if (entry.ticker === 'S&P 500 (BMK)') color = '#e11d48'; // Benchmark nacional (Red)
                     else if (entry.type === 'Bono') color = '#f59e0b'; // Bonos (Amber)
@@ -524,7 +524,7 @@ export default function RiskReturnModule({
                 Mide la fluctuación de los retornos históricos. Activos con alta volatilidad (como <strong className="text-gray-900">NVIDIA (~42%)</strong> o <strong className="text-gray-900">Tesla (~51%)</strong>) demuestran fuertes bandazos de precio, mientras que la renta fija (<strong className="text-gray-900">SHY ~0.76%</strong> o <strong className="text-gray-900">BND ~4.3%</strong>) ofrece máxima calma ideal para preservar capital.
               </div>
               <div className="p-3 bg-emerald-50/50 rounded-lg border border-emerald-100">
-                <span className="font-semibold text-emerald-900 block mb-1">Ratio de Sharpe:</span>
+                <span className="font-semibold text-emerald-900 block mb-1">R Sharpe:</span>
                 Mide cuántas unidades de rendimiento excedente genera el activo por cada unidad de volatilidad asumida. Un Sharpe superior a 1.0 es considerado excelente.
               </div>
               <div className="p-3 bg-amber-50/50 rounded-lg border border-amber-100">
@@ -534,7 +534,7 @@ export default function RiskReturnModule({
             </div>
           </div>
           <div className="mt-4 pt-3.5 border-t border-gray-100 text-[10px] text-gray-400">
-            *Tasa libre de riesgo (Risk-free Rate) configurada actualmente en <strong className="text-gray-600">{(rfAnnual * 100).toFixed(2)}%</strong> anualizado en los controles maestros.
+            *Tasa libre de riesgo (Risk-free Rate) configurada actualmente en <strong className="text-gray-600">{(rfAnnual * 100).toFixed(2)}%</strong>  anualizado en los controles maestros.
           </div>
         </div>
 
@@ -559,9 +559,9 @@ export default function RiskReturnModule({
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all font-mono" onClick={() => handleSort('ticker')}>Ticker</th>
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all" onClick={() => handleSort('name')}>Activo</th>
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all" onClick={() => handleSort('sector')}>Sector</th>
-                <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('annualReturn')}>Ret. Anual</th>
+                <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('annualReturn')}>Rendimiento</th>
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('annualVolatility')}>Vol. Anual (Riesgo)</th>
-                <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('sharpeRatio')}>S. Sharpe</th>
+                <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('sharpeRatio')}>R Sharpe</th>
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('sortinoRatio')}>Sortino</th>
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right" onClick={() => handleSort('maxDrawdown')}>Max Drawdown</th>
                 <th className="p-3 cursor-pointer hover:bg-slate-100 transition-all text-right font-medium text-slate-800" onClick={() => handleSort('var95')}>Mo. VaR (95%)</th>
@@ -584,13 +584,13 @@ export default function RiskReturnModule({
                     <td className="p-3 font-medium text-slate-900 truncate max-w-[150px]">{item.name}</td>
                     <td className="p-3 text-gray-500 font-light">{item.sector}</td>
                     
-                    {/* Retorno */}
+                    {/* Rendimiento */}
                     <td className="p-3 text-right font-semibold text-emerald-600">{(item.annualReturn * 100).toFixed(2)}%</td>
                     
-                    {/* Volatidad */}
+                    {/* Volatilidad */}
                     <td className="p-3 text-right">{(item.annualVolatility * 100).toFixed(2)}%</td>
                     
-                    {/* Sharpe */}
+                    {/* R Sharpe */}
                     <td className={`p-3 text-right font-bold ${item.sharpeRatio > 1 ? 'text-blue-600' : item.sharpeRatio > 0 ? 'text-gray-800' : 'text-rose-500'}`}>
                       {item.sharpeRatio.toFixed(2)}
                     </td>
@@ -601,7 +601,7 @@ export default function RiskReturnModule({
                     {/* Max Drawdown */}
                     <td className="p-3 text-right text-rose-600">{(item.maxDrawdown * 100).toFixed(2)}%</td>
                     
-                    {/* VaR & CVaR (Indicadores no estándar incorporados) */}
+                    {/* VaR & CVaR */}
                     <td className="p-3 text-right bg-slate-50/30">{(item.var95 * 100).toFixed(2)}%</td>
                     <td className="p-3 text-right bg-slate-50/30">{(item.cvar95 * 100).toFixed(2)}%</td>
                     
