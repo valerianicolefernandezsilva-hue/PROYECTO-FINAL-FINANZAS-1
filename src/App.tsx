@@ -148,12 +148,6 @@ export default function App() {
               </select>
             </div>
 
-            {/* Fecha UTC de Auditoría */}
-            <div className="hidden sm:flex items-center gap-1.5 text-slate-400 text-xs pl-3 border-l border-slate-700 font-mono">
-              <Clock className="h-4 w-4 text-slate-400" />
-              <span>9-Jun-2026</span>
-            </div>
-
           </div>
 
         </div>
